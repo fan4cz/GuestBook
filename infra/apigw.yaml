@@ -1,0 +1,33 @@
+openapi: 3.0.0
+info:
+  title: Guestbook API Gateway
+  version: 1.0.0
+
+x-yc-apigateway:
+  variables:
+    backend_container_id:
+      default: "bba2uk5v608n7u66odmn"
+      description: "Target backend replica container ID"
+
+paths:
+  /:
+    get:
+      summary: Serve frontend HTML
+      x-yc-apigateway-integration:
+        type: cloud_functions
+        function_id: "d4ef2f2qibdbbn6p3bca"
+        service_account_id: "ajebitgnqg09raotmfn8"
+
+  /api/messages:
+    get:
+      summary: List guestbook messages
+      x-yc-apigateway-integration:
+        type: serverless_containers
+        container_id: ${var.backend_container_id}
+        service_account_id: "ajebitgnqg09raotmfn8"
+    post:
+      summary: Create guestbook message
+      x-yc-apigateway-integration:
+        type: serverless_containers
+        container_id: ${var.backend_container_id}
+        service_account_id: "ajebitgnqg09raotmfn8"

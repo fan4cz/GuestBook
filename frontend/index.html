@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Гостевая книга (Serverless)</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f8fa;
+      --card: #ffffff;
+      --border: #d0d7de;
+      --text: #1f2328;
+      --muted: #656d76;
+      --accent: #0969da;
+      --accent-hover: #0757b5;
+      --badge-bg: #ddf4ff;
+      --badge-text: #0969da;
+      --err: #cf222e;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0d1117;
+        --card: #161b22;
+        --border: #30363d;
+        --text: #e6edf3;
+        --muted: #8b949e;
+        --accent: #2f81f7;
+        --accent-hover: #388bfd;
+        --badge-bg: #1f2d3d;
+        --badge-text: #58a6ff;
+        --err: #f85149;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 720px;
+      margin: 0 auto;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.6rem;
+    }
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 0.85rem;
+    }
+    .badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--badge-bg);
+      color: var(--badge-text);
+      font-weight: 600;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    form {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    input, textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: transparent;
+      color: var(--text);
+      font: inherit;
+    }
+    textarea {
+      min-height: 84px;
+      resize: vertical;
+    }
+    .actions {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    button {
+      padding: 10px 16px;
+      border: none;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #fff;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: var(--accent-hover); }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    button.secondary {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .error {
+      color: var(--err);
+      font-size: 0.9rem;
+    }
+    .messages-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .messages-header h2 {
+      margin: 0;
+      font-size: 1.15rem;
+    }
+    .msg {
+      padding: 12px 0;
+      border-top: 1px solid var(--border);
+    }
+    .msg:first-child { border-top: none; padding-top: 0; }
+    .msg-meta {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .msg-author {
+      font-weight: 700;
+      color: var(--text);
+    }
+    .msg-text {
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .empty {
+      color: var(--muted);
+      text-align: center;
+      padding: 16px 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Гостевая книга</h1>
+      <div class="badges">
+        <span class="badge">Frontend: __FRONTEND_VERSION__</span>
+        <span class="badge" id="backend-badge">Backend: загрузка...</span>
+        <span class="badge" id="replica-badge">Replica: —</span>
+      </div>
+    </header>
+
+    <section class="card">
+      <form id="message-form">
+        <input id="author" type="text" maxlength="100" placeholder="Ваше имя" required />
+        <textarea id="text" maxlength="1000" placeholder="Напишите сообщение..." required></textarea>
+        <div class="actions">
+          <button type="submit" id="submit-btn">Отправить</button>
+          <span class="error" id="form-error"></span>
+        </div>
+      </form>
+    </section>
+
+    <section class="card">
+      <div class="messages-header">
+        <h2>Сообщения</h2>
+        <button type="button" class="secondary" id="refresh-btn">Обновить</button>
+      </div>
+      <div id="messages-list" class="empty">Загрузка...</div>
+    </section>
+  </div>
+
+  <script>
+    // Локально через file:// ходит на :8080, в облаке за API Gateway — на тот же домен
+    const API_BASE = location.protocol === 'file:' ? 'http://localhost:8080' : '';
+
+    const backendBadge = document.getElementById('backend-badge');
+    const replicaBadge = document.getElementById('replica-badge');
+    const listEl = document.getElementById('messages-list');
+    const formEl = document.getElementById('message-form');
+    const authorInput = document.getElementById('author');
+    const textInput = document.getElementById('text');
+    const submitBtn = document.getElementById('submit-btn');
+    const refreshBtn = document.getElementById('refresh-btn');
+    const errorEl = document.getElementById('form-error');
+
+    function updateBackendInfo(data) {
+      if (data.backendVersion) {
+        backendBadge.textContent = 'Backend: ' + data.backendVersion;
+      }
+      if (data.replica) {
+        replicaBadge.textContent = 'Replica: ' + data.replica;
+      }
+    }
+
+    function renderMessages(messages) {
+      listEl.innerHTML = '';
+      if (!messages || messages.length === 0) {
+        listEl.className = 'empty';
+        listEl.textContent = 'Сообщений пока нет. Будьте первым!';
+        return;
+      }
+
+      listEl.className = '';
+      for (const m of messages) {
+        const item = document.createElement('div');
+        item.className = 'msg';
+
+        const meta = document.createElement('div');
+        meta.className = 'msg-meta';
+
+        const author = document.createElement('span');
+        author.className = 'msg-author';
+        author.textContent = m.author;
+
+        const date = document.createElement('span');
+        date.textContent = new Date(m.createdAt).toLocaleString('ru-RU');
+
+        meta.appendChild(author);
+        meta.appendChild(date);
+
+        const text = document.createElement('div');
+        text.className = 'msg-text';
+        text.textContent = m.text;
+
+        item.appendChild(meta);
+        item.appendChild(text);
+        listEl.appendChild(item);
+      }
+    }
+
+    async function loadMessages() {
+      refreshBtn.disabled = true;
+      try {
+        const res = await fetch(API_BASE + '/api/messages');
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Ошибка загрузки');
+        updateBackendInfo(data);
+        renderMessages(data.messages);
+      } catch (err) {
+        listEl.className = 'empty';
+        listEl.textContent = 'Не удалось загрузить сообщения: ' + err.message;
+      } finally {
+        refreshBtn.disabled = false;
+      }
+    }
+
+    formEl.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      errorEl.textContent = '';
+      submitBtn.disabled = true;
+
+      try {
+        const res = await fetch(API_BASE + '/api/messages', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            author: authorInput.value,
+            text: textInput.value,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Ошибка отправки');
+
+        updateBackendInfo(data);
+        textInput.value = '';
+        await loadMessages();
+      } catch (err) {
+        errorEl.textContent = err.message;
+      } finally {
+        submitBtn.disabled = false;
+      }
+    });
+
+    refreshBtn.addEventListener('click', loadMessages);
+    loadMessages();
+  </script>
+</body>
+</html>
